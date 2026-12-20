@@ -1,0 +1,7 @@
+# Display scheduling and the Mach clock
+
+`VblankSchedule` projects deadlines from a caller-provided anchor slot and time, confirmed rational refresh and measured output lead. It computes each slot relative to the anchor, so sub-nanosecond rounding never accumulates across frames. It rejects overflow, deadlines before the time domain starts, slots before the anchor, and an output lead spanning a refresh period. The active display owner supplies measured timing, refresh and lead, and replaces the schedule on discontinuities.
+
+Run `make -C cloud/timing test` on Linux. The tests check conversion and overflow, fractional rates, and scheduled instants after 43,200 slots at 144 Hz and 27,000 at 90 Hz. These are arithmetic checks. Actual timing feedback and the timing thread policy belong to the compositor and display backend.
+
+On Apple silicon macOS, build-check the adapter with `make -C cloud/timing apple`. To integrate, compile `timing.cpp` and `apple/mach_clock.cpp` with the shared include directory. `MachClock` initializes with mach_timebase_info, reads mach_absolute_time, and uses mach_wait_until with upward tick rounding. It returns conversion and Mach errors for the caller to handle. Keep processing timestamps and measurement timestamps on the same clock, and refresh the anchor and clock mapping after wake or device loss. This adapter requires macOS compilation and live timing validation.
