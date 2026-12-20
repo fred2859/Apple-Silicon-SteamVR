@@ -45,3 +45,24 @@ value. Advanced settings expose physics rates for divisors 1 through 4.
 
 This model is a test oracle for settings transitions. It provides no headset
 support or live refresh measurement.
+
+## Session timing reference
+
+From `steamvr_pico_oracle`, import `SessionTiming` from `session_timing`.
+Construct it with the saved collision divisor (1 through 4). Call
+`confirm_session(route=..., generation=..., visual_hz=...)` with a route
+constant from `settings_oracle`, a strictly increasing nonnegative generation,
+and a positive confirmed display rate. Rates and predicted timestamps accept
+integers, exact strings, or `Fraction` values.
+
+Call `submit_pose` with the same route, generation, and visual Hz plus
+`predicted_seconds` on a common clock within that session. The first matching
+pose sets the time origin and publishes zero steps. Later poses accumulate the
+elapsed predicted time, count whole collision intervals, and retain the
+remainder. The interval is the saved divisor divided by confirmed display Hz.
+Duplicate, out-of-order, and mismatched poses leave the current result intact.
+
+A new confirmation, `detach()`, or `lose_authority()` clears the current
+publication and any remainder immediately. After a detach or authority loss,
+resume with a newer confirmed generation. This reference counts steps on
+synthetic timestamps for offline tests.
