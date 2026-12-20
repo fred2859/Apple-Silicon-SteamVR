@@ -1,6 +1,6 @@
 # Offline SteamVR tools
 
-This guide applies to the timing analyzer and settings oracle under `tools/`.
+This guide applies to the timing, settings, and lifecycle tools under `tools/`.
 Use offline checks only. The Mac runtime is maintained separately.
 
 1. For each milestone, verify the checkout and preserve existing work. Run the

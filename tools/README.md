@@ -9,6 +9,7 @@ Run each suite from its own directory. From the repository root:
 ```sh
 (cd tools/steamvr_timing_offline && python3 -B -m unittest -v)
 (cd tools/steamvr_pico_oracle && python3 -B -m unittest -v)
+(cd tools/steamvr_direct_lifecycle && python3 -B -m unittest -v)
 ```
 
 ## Frame timing analyzer
@@ -89,3 +90,29 @@ inputs. These capabilities and responses are synthetic test data.
 
 From `tools/steamvr_pico_oracle`, run the focused suite with
 `python3 -B -m unittest -v test_stream_settings`.
+
+## Direct008 lifecycle reference
+
+Valve's public `IVRDriverDirectModeComponent_008` interface describes
+`SubmitLayer` as an ordered pair of eye textures per layer, with bounds and
+optional depth. `Present(syncTexture)` submits the queued layers. See the
+[OpenVR v1.26.7 header](https://github.com/ValveSoftware/openvr/blob/v1.26.7/headers/openvr_driver.h#L2869-L2907).
+
+The portable `direct_lifecycle.DirectLifecycle` contract accepts one layer with
+full bounds and no depth. Open a session with connection and session identifiers
+and an increasing generation. Call `begin_batch()` to obtain a batch ID,
+`submit_layer(batch, (left, right))`, then `present(batch, sync_texture=...)`.
+An unsupported or second layer rejects that batch. On `BlockingIOError`, retry
+the same Present after a slot becomes free.
+
+The synthetic fence returned by Present identifies the connection, session,
+generation, batch, slot, and sync handle. The slot stays pinned in its session
+until its exact fence completes. `complete_fence(token)` publishes a verified
+batch only if it advances publication. A verified older fence in the active
+session frees its slot without advancing publication. Closing or replacing a
+session retires all its slot identities and clears publication. A late fence
+from that session cannot affect the new pool. These fence and lifecycle rules
+belong to the offline contract, beyond the call sequence in the public header.
+
+From `tools/steamvr_direct_lifecycle`, run the focused suite with
+`python3 -B -m unittest -v test_direct_lifecycle`.
