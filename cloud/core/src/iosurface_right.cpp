@@ -32,6 +32,13 @@ IOSurfaceSendRight IOSurfaceSendRight::adopt(mach_port_t right) noexcept {
     return IOSurfaceSendRight(right);
 }
 
+IOSurfaceRef IOSurfaceSendRight::lookup_surface() const noexcept {
+    if (!MACH_PORT_VALID(port_)) {
+        return nullptr;
+    }
+    return IOSurfaceLookupFromMachPort(port_);
+}
+
 mach_port_t IOSurfaceSendRight::release() noexcept {
     return std::exchange(port_, MACH_PORT_NULL);
 }

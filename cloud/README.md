@@ -13,7 +13,7 @@ The first command builds the portable libraries, exercises their interaction and
 
 | Workstream | Importable milestone | Required Mac evidence |
 | --- | --- | --- |
-| Core | [Wire codec, portable lifecycle and leases, IOSurface rights adapter](core/README.md) and [public ABI checks and negotiation](abi/README.md) | Signed service and authenticated Mach/XPC integration, production rings and texture pools, actual shared-event and output retirement, existing loader and driver integrations |
+| Core | [Wire codec, shared memory and lock-free handoff, lifecycle and leases, IOSurface rights adapter](core/README.md) and [public ABI checks and negotiation](abi/README.md) | Signed service and authenticated Mach/XPC integration, macOS atomic qualification and texture pools, actual shared-event and output retirement, existing loader and driver integrations |
 | PICO | [Versioned evidence inventory, gated external-route and bounded channel handoff](pico/README.md) | Authorized matched 10.6.6 and separate 10.6.7 packages/captures, existing native PICO/driver host, verified pose ingress/decoded output, transport, audio/video and physical feedback |
 | Settings and cadence | [Revisioned collision timing and neutral settings model](settings/README.md), [rational scheduling and trace audit](timing/README.md) | Existing game and UI host integrations, supported storage and callbacks, authorized reference appearance/behavior, real timing and presentation traces |
 

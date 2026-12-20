@@ -2,7 +2,8 @@
 
 Build and run the offline C++20 tests with `make -C cloud/core test`. The static
 library is `cloud/core/.build/libsteamvr_cloud_core.a`. Include
-`<steamvr_cloud/core/wire.hpp>` or `<steamvr_cloud/core/service.hpp>`, add
+`<steamvr_cloud/core/wire.hpp>`, `<steamvr_cloud/core/pose_ring.hpp>`, or
+`<steamvr_cloud/core/service.hpp>`, add
 `cloud/core/include` and `include` to the include path, and link the library
 and platform thread support. Set `BUILD_DIR` to place build output elsewhere.
 
@@ -37,6 +38,35 @@ explicit `MinorVersionPolicy{negotiated_minor}` lets the decoder accept that
 specific later major-1 minor with a complete known prefix and skip its tail.
 The service queue accepts exact v1.0 only. Tests verify a complete literal byte
 fixture and malformed objects, including an unaligned input buffer.
+
+## Lock-free pose handoff
+
+The fixed-record ring uses lock-free 64-bit release/acquire cursors with a
+128-byte alignment and size. Give each endpoint writable access to its own
+cursor page and read access to the peer's page. Only the producer can write the
+slot region. Initialize both cursors to zero before admitting endpoints in a
+new epoch. Bind one thread-confined writer and one reader and keep these
+mappings alive until both endpoints stop. Keep reliable buttons and haptics on
+their acknowledged channels.
+
+`push` returns `full` without overwriting pending records. `pop` snapshots
+the bytes before retiring the slot. Decode the local snapshot with the pose
+codec and enforce the current session, epoch and device at the receiving
+boundary. Backward peer sequences, impossible distances and producer sequence
+exhaustion produce errors. The tests move 50,000 records between threads and
+share separate cursor pages with read-only peer mappings between Linux
+processes.
+
+`SharedRegion::create` prepares a page-aligned, quota-checked POSIX region
+using a random exclusive name and mode 0600. It opens the read-only handle,
+unlinks the name and sizes the object. `SharedMapping::map` checks descriptor
+size against the negotiated size and quota and uses a shared mapping with the
+requested access. Give write descriptors only to authorized owners. The owner
+must keep the object size fixed once handed off. The tests verify shared
+visibility, true read-only descriptor permissions and mapping lifetime. Use
+separate regions for each cursor and the slot array. The existing native
+service owns authentication, descriptor transfer, mapping revocation and
+macOS atomic qualification.
 
 ## Service and stereo leases
 
@@ -77,7 +107,8 @@ values require integration with the producer and consumers.
 On macOS, `make -C cloud/core apple` builds the optional
 `iosurface_right.o`. Link it with `-framework IOSurface`. It exports an
 IOSurface as a scoped Mach send right and can adopt an owned local send right.
-Use `release()` to explicitly transfer ownership out of the wrapper. The caller
-chooses transport and message disposition and supplies actual producer and
-consumer completion signals. The adapter requires the Apple SDK and is
-unverified in the Linux offline tests.
+Use `release()` to explicitly transfer ownership out of the wrapper. A receiver
+can import via `lookup_surface()`, validate the resulting surface, and release
+its separately owned reference with `CFRelease`. The caller chooses transport
+and message disposition and supplies actual producer and consumer completion
+signals. The adapter requires the Apple SDK and is unverified in the Linux tests.
