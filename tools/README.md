@@ -66,3 +66,26 @@ A new confirmation, `detach()`, or `lose_authority()` clears the current
 publication and any remainder immediately. After a detach or authority loss,
 resume with a newer confirmed generation. This reference counts steps on
 synthetic timestamps for offline tests.
+
+## Capability-aware stream settings
+
+`stream_settings.StreamSettings` accepts synthetic endpoint capabilities and
+a profile when opening a view. The endpoint route controls refresh choices.
+The Index, PICO 4, and Custom profiles determine slider aspect. A physical
+PICO route has no Index refresh selector. The Index routes offer declared
+capabilities among 80, 90, 120, and 144 Hz and save them per endpoint and route.
+
+Declare each stage's unit, supported `Size` values, and compatible
+`StreamPair` values in `StreamCapabilities`. Slider choices use exact 9:10
+Index or 1:1 PICO 4 and Custom dimensions from compatible pairs. Edit Custom
+encode and decode dimensions separately in their declared units. Save a
+compatible pair explicitly.
+
+`request_readback()` returns a receipt for the latest request. Pass it to
+`receive_readback()` with the reported pair and refresh rate. The receipt is
+usable once within its endpoint, session, and increasing view generation.
+Initial and latest effective readback remain separate from edits and saved
+inputs. These capabilities and responses are synthetic test data.
+
+From `tools/steamvr_pico_oracle`, run the focused suite with
+`python3 -B -m unittest -v test_stream_settings`.
