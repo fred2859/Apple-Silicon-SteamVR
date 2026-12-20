@@ -117,8 +117,7 @@ class StreamSettings:
 
     @property
     def refresh_options(self):
-        self._require_view()
-        if self._route in (INDEX_NATIVE, INDEX_VIA_PICO):
+        if self._endpoint is not None and self._route in (INDEX_NATIVE, INDEX_VIA_PICO):
             return tuple(rate for rate in NATIVE_RATES if rate in self._caps.index_rates)
         return ()
 
@@ -164,6 +163,7 @@ class StreamSettings:
         )
 
     def edit_refresh(self, hz):
+        self._require_view()
         rate = _exact(hz)
         if rate not in self.refresh_options:
             raise ValueError("refresh is not an endpoint-supported Index choice")
@@ -181,10 +181,7 @@ class StreamSettings:
         size = Size(_dimension(width), _dimension(height), getattr(self._caps, stage + "_unit"))
         if size not in getattr(self._caps, stage + "_sizes"):
             raise ValueError("unsupported dimensions")
-        edits = replace(self._edits, **{stage: size})
-        if edits.encode is not None and edits.decode is not None:
-            self._validate_pair(edits.encode, edits.decode)
-        self._edits = edits
+        self._edits = replace(self._edits, **{stage: size})
 
     def _validate_pair(self, encode, decode):
         pair = StreamPair(encode, decode)

@@ -73,14 +73,17 @@ synthetic timestamps for offline tests.
 `stream_settings.StreamSettings` accepts synthetic endpoint capabilities and
 a profile when opening a view. The endpoint route controls refresh choices.
 The Index, PICO 4, and Custom profiles determine slider aspect. A physical
-PICO route has no Index refresh selector. The Index routes offer declared
-capabilities among 80, 90, 120, and 144 Hz and save them per endpoint and route.
+PICO route and a closed view both hide the Index refresh selector and return
+empty refresh options. The Index routes offer declared capabilities among
+80, 90, 120, and 144 Hz and save them per endpoint and route.
 
 Declare each stage's unit, supported `Size` values, and compatible
 `StreamPair` values in `StreamCapabilities`. Slider choices use exact 9:10
 Index or 1:1 PICO 4 and Custom dimensions from compatible pairs. Edit Custom
-encode and decode dimensions separately in their declared units. Save a
-compatible pair explicitly.
+encode and decode dimensions separately in their declared units. Each edit
+must be supported for its stage. A draft may contain an incompatible pair
+while either stage is being changed. `save()` requires a compatible pair and
+leaves saved inputs, readback, and pending receipts intact on rejection.
 
 `request_readback()` returns a receipt for the latest request. Pass it to
 `receive_readback()` with the reported pair and refresh rate. The receipt is

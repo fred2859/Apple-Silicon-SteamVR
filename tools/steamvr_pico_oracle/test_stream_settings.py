@@ -83,9 +83,9 @@ class StreamSettingsTests(unittest.TestCase):
                 model.edit_typed_size("encode", width, height)
         model.edit_typed_size("encode", "1401", 1201)
         self.assertEqual(model.edits, SettingsInputs(encode=TYPED.encode))
-        with self.assertRaises(ValueError):
-            model.edit_typed_size("decode", 500, 500)
-        with self.assertRaises(ValueError):
+        model.edit_typed_size("decode", 500, 500)
+        self.assertEqual(model.edits, SettingsInputs(TYPED.encode, SQUARE.decode))
+        with self.assertRaisesRegex(ValueError, "unsupported encode/decode pair"):
             model.save()
         self.assertEqual(model.persisted, SettingsInputs())
         model.edit_typed_size("decode", 701, "601")
@@ -100,6 +100,82 @@ class StreamSettingsTests(unittest.TestCase):
         self.assertEqual(model.persisted, previous)
         model.edit_typed_size("decode", 500, 500)
         self.assertEqual(model.save(), SettingsInputs(SQUARE.encode, SQUARE.decode, 120))
+
+    def test_editing_either_stage_can_transition_between_disjoint_pairs(self):
+        for first, second in (("encode", "decode"), ("decode", "encode")):
+            with self.subTest(first=first):
+                model = StreamSettings()
+                open_view(model, caps=capabilities(pairs=(TYPED, SQUARE)))
+                edit_pair(model, TYPED)
+                model.edit_refresh(80)
+                saved = model.save()
+                receipt = model.request_readback()
+                self.assertTrue(model.receive_readback(receipt, pair=TYPED, refresh_hz=90))
+                readback = model.effective
+                pending = model.request_readback()
+
+                edit_pair(model, TYPED)
+                model.edit_refresh(120)
+                size = getattr(SQUARE, first)
+                model.edit_typed_size(first, size.width, size.height)
+                draft = replace(SettingsInputs(TYPED.encode, TYPED.decode, 120), **{first: size})
+                self.assertEqual(model.edits, draft)
+                for invalid_width in (0, size.width + 1):
+                    with self.assertRaises(ValueError):
+                        model.edit_typed_size(first, invalid_width, size.height)
+                    self.assertEqual(model.edits, draft)
+
+                with self.assertRaisesRegex(ValueError, "unsupported encode/decode pair"):
+                    model.save()
+                self.assertEqual(model.edits, draft)
+                self.assertEqual(model.persisted, saved)
+                self.assertIs(model.effective, readback)
+                self.assertIs(model.initial_readback, readback)
+                self.assertTrue(model.receive_readback(pending, pair=TYPED, refresh_hz=72))
+
+                size = getattr(SQUARE, second)
+                model.edit_typed_size(second, size.width, size.height)
+                self.assertEqual(model.save(), SettingsInputs(SQUARE.encode, SQUARE.decode, 120))
+                self.assertEqual(model.edits, SettingsInputs())
+                self.assertEqual(model.effective, SettingsInputs(TYPED.encode, TYPED.decode, 72))
+
+    def test_index_selector_is_hidden_after_detach_and_pico_reconnect(self):
+        model = StreamSettings()
+        open_view(model, profile="Index")
+        self.assertTrue(model.has_index_selector)
+        self.assertEqual(model.refresh_options, (80, 120))
+        model.edit_refresh(120)
+        model.save()
+        stale = model.request_readback()
+        model.close_view()
+
+        self.assertFalse(model.has_index_selector)
+        self.assertEqual(model.refresh_options, ())
+        for edit, args in (
+            (model.edit_refresh, (80,)),
+            (model.edit_slider_pair, (INDEX,)),
+            (model.edit_typed_size, ("encode", 900, 1000)),
+            (model.save, ()),
+        ):
+            with self.subTest(edit=edit.__name__), self.assertRaisesRegex(
+                RuntimeError, "open a settings view first"
+            ):
+                edit(*args)
+        self.assertFalse(model.receive_readback(stale, pair=INDEX, refresh_hz=72))
+
+        open_view(model, 2, profile="Index", route=PICO_OS)
+        current = model.request_readback()
+        self.assertFalse(model.has_index_selector)
+        self.assertEqual(model.refresh_options, ())
+        self.assertIsNone(model.persisted.refresh_hz)
+        with self.assertRaisesRegex(ValueError, "endpoint-supported Index choice"):
+            model.edit_refresh(120)
+        self.assertFalse(model.receive_readback(stale, pair=INDEX, refresh_hz=72))
+        self.assertTrue(model.receive_readback(current, pair=SQUARE, refresh_hz=90))
+
+        open_view(model, 3, profile="Index")
+        self.assertTrue(model.has_index_selector)
+        self.assertEqual(model.persisted.refresh_hz, 120)
 
     def test_persistence_is_independent_across_routes_profiles_and_endpoints(self):
         model = StreamSettings()
