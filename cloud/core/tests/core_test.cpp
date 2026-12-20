@@ -148,6 +148,10 @@ Service::RouteGrant start_running(Service& service, Session session) {
     CHECK(service.run(session.epoch) == ServiceError::none);
     const auto grant = service.route_grant(session.epoch);
     CHECK(grant);
+    CHECK(!Service::RouteGrant{}.session());
+    const auto scope = grant.value.session();
+    CHECK(scope && scope->id == session.id && scope->epoch == session.epoch
+          && scope->route == session.route);
     return grant.value;
 }
 

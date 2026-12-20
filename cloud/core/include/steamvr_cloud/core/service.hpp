@@ -87,6 +87,12 @@ public:
     class RouteGrant {
     public:
         RouteGrant() = default;
+        [[nodiscard]] std::optional<Session> session() const noexcept {
+            if (session_) {
+                return *session_;
+            }
+            return std::nullopt;
+        }
 
     private:
         friend class Service;
