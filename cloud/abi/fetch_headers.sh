@@ -16,6 +16,9 @@ staged=
 trap 'if [ -n "$staged" ]; then rm -f "$staged"; fi' EXIT
 while read -r digest path; do
     case "$path" in
+        openvr-1.14.15/ivrclientcore.h)
+            source="ValveSoftware/openvr/0eb70325a4ea3edca2a0ff8aefa631f2529e6eb7/src/ivrclientcore.h"
+            ;;
         openvr-1.14.15/*)
             source="ValveSoftware/openvr/0eb70325a4ea3edca2a0ff8aefa631f2529e6eb7/headers/${path##*/}"
             ;;

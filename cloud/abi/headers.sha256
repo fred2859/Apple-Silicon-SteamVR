@@ -1,6 +1,8 @@
 a1ffe745cc6f93bef0d1e0afaf80da6aa10a68a31aedb78b11b50b1f2b665bf3  openvr-1.14.15/openvr.h
 ed5c92550378e5e8aab239b0d95c982cc2ac9a3a80730a9a62e7ef9fcdd1eba0  openvr-1.14.15/openvr_capi.h
+07c8ce981a59fb7cd1dc30572f0c9972d98e6275e95527f0f7a74a18bc0cf846  openvr-1.14.15/ivrclientcore.h
 2d0f91ea9bfe0ef1a60d0010f7a8fb8b4ce8bed759803c135ce4f185bdf4a9ab  openvr-1.26.7/openvr_driver.h
 df412d0088098c91f28ac3f6eff45d88d17bf50e14197370c3e51ce97be1f323  openxr-1.1.46/openxr/openxr.h
 07af7fb1a156b42ad0aba72b9fbd812b24a8ee2e3fb24e80d4ae31cdcc96b6bb  openxr-1.1.46/openxr/openxr_loader_negotiation.h
 59a5369c34013beeea505aa0465768acad558ac016bab3320780e2a653a07bfb  openxr-1.1.46/openxr/openxr_platform_defines.h
+d37e7adb460b3def5cc39dc53770318fc4f9c092b448089860efc6ae37c9d004  openxr-1.1.46/openxr/openxr_reflection.h

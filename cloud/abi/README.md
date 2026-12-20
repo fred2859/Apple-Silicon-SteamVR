@@ -7,7 +7,7 @@ make -C cloud/abi fetch
 make -C cloud/abi test
 ```
 
-`fetch` downloads six pinned public headers into the ignored `.build/headers` directory. It checks the digest before retaining a download and validates existing files before reuse. To use an existing copy, pass `PINNED_HEADERS=/absolute/path` to `test` with the same directory layout. The tests recheck every header.
+`fetch` downloads the pinned public headers into the ignored `.build/headers` directory. It checks the digest before retaining a download and validates existing files before reuse. To use an existing copy, pass `PINNED_HEADERS=/absolute/path` to `test` with the same directory layout. The tests recheck every header.
 
 - The OpenVR client C++ probe verifies the five version strings, selected member signatures, tracking and event layouts, and an initialization error value. The independent C probe verifies selected function-table slot offsets and prototypes against the C header. [Valve OpenVR 1.14.15](https://github.com/ValveSoftware/openvr/tree/0eb70325a4ea3edca2a0ff8aefa631f2529e6eb7/headers)
 - The Direct008 probe verifies the two-eye array signature, present signature and layout of selected texture and pose fields. [Valve OpenVR 1.26.7](https://github.com/ValveSoftware/openvr/blob/751538d6cbde9d060e5906c1d45c8cedeaf0ee18/headers/openvr_driver.h)
