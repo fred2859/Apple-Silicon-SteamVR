@@ -1,9 +1,9 @@
 CPPFLAGS += -I../include -Icore/include -Ipico/include -Isettings/include
 WARNINGS = -Wall -Wextra -Werror
 
-.PHONY: test core pico settings timing integration oracles abi
+.PHONY: test core pico settings timing integration oracles abi darwin-ipc metal settings-ui settings-overlay frontends loader
 
-test: integration timing oracles
+test: integration timing oracles darwin-ipc metal settings-ui settings-overlay
 
 core:
 	$(MAKE) -C core test
@@ -13,6 +13,14 @@ settings:
 	$(MAKE) -C settings test
 timing:
 	$(MAKE) -C timing test
+darwin-ipc:
+	$(MAKE) -C darwin-ipc test
+metal:
+	$(MAKE) -C metal test
+settings-ui:
+	$(MAKE) -C settings-ui test
+settings-overlay:
+	$(MAKE) -C settings-overlay test
 
 integration: core pico settings
 	mkdir -p .build
@@ -29,3 +37,10 @@ oracles:
 abi:
 	$(MAKE) -C abi fetch
 	$(MAKE) -C abi test
+
+frontends:
+	$(MAKE) -C frontends fetch
+	$(MAKE) -C frontends test
+
+loader:
+	$(MAKE) -C frontends loader-test
