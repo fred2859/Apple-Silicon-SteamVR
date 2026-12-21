@@ -109,6 +109,44 @@ public:
         auto a=broker.nextIndex(members[0]),b=broker.nextIndex(members[1]);
         if(a && b){(*indices)[0]=*a; (*indices)[1]=*b;}
     }
+    // Private compositor helpers. Keep the public Direct008 vtable unchanged.
+    using StereoSets=std::array<SwapHandles,2>;
+    std::optional<StereoSets> createStereoSets() noexcept {
+        dispatch_assert_queue(broker.queue());
+        SwapTextureSetDesc_t desc{width,height,MTLPixelFormatBGRA8Unorm,1};
+        StereoSets result{};
+        for(auto& handles:result){
+            SwapTextureSet_t out{};
+            CreateSwapTextureSet(pid,&desc,&out);
+            if(!out.rSharedTextureHandles[0]){
+                // Roll back only the new set. Another client set may be live.
+                if(result[0][0]) DestroySwapTextureSet(result[0][0]);
+                return {};
+            }
+            std::copy_n(out.rSharedTextureHandles,handles.size(),handles.begin());
+        }
+        return result;
+    }
+    bool nextStereoEyes(const StereoSets& handles,unsigned& current,
+                        SubmitLayerPerEye_t (&eyes)[2]) noexcept {
+        dispatch_assert_queue(broker.queue());
+        if(current>=handles[0].size()) return false;
+        Handle members[2]{handles[0][current],handles[1][current]};
+        for(unsigned i=0;i<2;++i){
+            auto set=findSet(members[i]);
+            if(!set || set->ids!=handles[i]) return false;
+        }
+        uint32_t next[2]{};
+        GetNextSwapTextureSetIndex(members,&next);
+        if(next[0]>=handles[0].size() || next[0]!=next[1]) return false;
+        current=next[0];
+        for(unsigned i=0;i<2;++i){
+            eyes[i]={};
+            eyes[i].hTexture=handles[i][current];
+            eyes[i].bounds.uMax=eyes[i].bounds.vMax=1;
+        }
+        return true;
+    }
     void SubmitLayer(const SubmitLayerPerEye_t (&eyes)[2]) noexcept override {
         dispatch_assert_queue(broker.queue());
         admitted=false;

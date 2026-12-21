@@ -3,11 +3,12 @@
 #include "DirectCompositionPool.hpp"
 #include "DirectNV12.hpp"
 #include <future>
+#include <thread>
 #include "Direct008Component.hpp"
 #include "DirectStereoEncoder.hpp"
 #include <algorithm>
 #include <cmath>
-#include <deque>
+#include "DirectFrameDispatch.hpp"
 
 namespace fixture {
 using namespace pico::native_bridge;
@@ -25,7 +26,8 @@ class DirectCodecFixture {
     DirectNV12 converter;
     std::unique_ptr<Direct008Broker> broker;
     Session closedSession{};
-    SwapHandles l{},r{};
+    Direct008Component::StereoSets sets{};
+    SwapHandles &l=sets[0], &r=sets[1];
     int w,h;
     template<class F> void serial(F task){dispatch_sync(broker->queue(), ^{task();});}
     template<class T> static T await(std::promise<T>& signal){
@@ -35,16 +37,13 @@ class DirectCodecFixture {
     }
     std::shared_ptr<DirectStereoEncoder> encoder;
     std::unique_ptr<DirectCompositionOrder> order;
-    std::deque<std::function<void()>> tasks;
+    using Dispatch=DirectFrameDispatch;
+    std::unique_ptr<Dispatch> frames;
+    bool probe=true;
     unsigned current=2;
     bool replaceOnRelease=true;
     dispatch_queue_t renderQueue=dispatch_queue_create("direct.codec.compose",DISPATCH_QUEUE_SERIAL);
     dispatch_group_t drain=dispatch_group_create();
-    void advance(){
-        tasks.pop_front();
-        if(!tasks.empty())tasks.front()();
-        dispatch_group_leave(drain);
-    }
 public:
     DirectCodecFixture(int width,int height,int rate,CMVideoCodecType codec):
         w(width),h(height),encoder(DirectStereoEncoder::open(w,h,rate,codec)){
@@ -67,6 +66,7 @@ public:
         check(broker->session().generation>closedSession.generation,"reopened broker generation");
         serial([&]{
             component=std::make_unique<Direct008Component>(*broker,10,w,h);
+            frames=std::make_unique<Dispatch>(*broker,*component);
             vr::IVRDriverDirectModeComponent& api=*component;
             using API=vr::IVRDriverDirectModeComponent;
             API::SwapTextureSetDesc_t d{uint32_t(w),uint32_t(h),MTLPixelFormatBGRA8Unorm,1};
@@ -77,11 +77,24 @@ public:
             api.CreateSwapTextureSet(10,&d,&out);
             check(!out.rSharedTextureHandles[0],"sample count");
             d.nSampleCount=1;
-            for(auto dst:{&l,&r}){
-                api.CreateSwapTextureSet(10,&d,&out);
-                check(out.rSharedTextureHandles[0],"create");
-                std::copy_n(out.rSharedTextureHandles,3,dst->begin());
-            }
+            api.CreateSwapTextureSet(10,&d,&out);
+            auto existing=out.rSharedTextureHandles[0];
+            check(existing && !component->createStereoSets(),"partial allocation");
+            api.CreateSwapTextureSet(10,&d,&out);
+            check(out.rSharedTextureHandles[0],"partial rollback recovered slot");
+            vr::SharedTextureHandle_t pair[2]{existing,out.rSharedTextureHandles[0]};
+            uint32_t kept[2]{};
+            api.GetNextSwapTextureSetIndex(pair,&kept);
+            check(kept[0]==1 && kept[1]==1,"partial rollback preserved existing set");
+            api.DestroyAllSwapTextureSets(10);
+            auto allocated=component->createStereoSets();
+            check(bool(allocated),"allocate stereo");
+            sets=*allocated;
+            auto staleSets=sets;
+            staleSets[0][0]=existing;
+            Dispatch::Eyes unused{};
+            check(!component->nextStereoEyes(staleSets,current,unused) && current==2 &&
+                  !unused[0].hTexture && !unused[1].hTexture,"stale set must not advance");
             api.DestroyAllSwapTextureSets(11);
             vr::SharedTextureHandle_t members[2]{l[0],r[1]};
             uint32_t indices[2]{};
@@ -152,7 +165,7 @@ public:
         auto* ordered=order.get();
         dispatch_sync(renderQueue, ^{ordered->close();});
         std::promise<void> done;
-        serial([&]{component->DestroyAllSwapTextureSets(10);component.reset();check(broker->close([&](auto){done.set_value();}),"close");});
+        serial([&]{frames->close();frames.reset();component->DestroyAllSwapTextureSets(10);component.reset();check(broker->close([&](auto){done.set_value();}),"close");});
         await(done);
         encoder->close();
     }
@@ -213,17 +226,64 @@ private:
         std::copy_n(out.rSharedTextureHandles,3,l.begin());
         return true;
     }
+    void probeDispatch(const DirectComposedFrame& frame){
+        using Result=Dispatch::Result;
+        Dispatch cancelled(*broker,*component);
+        std::promise<void> done,closed;
+        unsigned index=0;
+        auto session=broker->session();
+        auto cutoff=brokerUptimeNs()+5000000000ULL;
+        auto fail=[](auto,auto,auto){return false;};
+        auto reject=[](auto&,const auto&){return false;};
+        auto unexpected=[](Result){std::abort();};
+        serial([&]{
+            // Admission runs before any of the queued blocks can execute.
+            check(!frames->submit(closedSession,frame,cutoff,reject,fail,unexpected),"stale dispatch");
+            check(!frames->submit(session,frame,brokerUptimeNs(),reject,fail,unexpected),"expired dispatch");
+            check(frames->submit(session,frame,cutoff,[this](auto& eyes,const auto&){
+                eyes[0].hTexture=l[2];eyes[1].hTexture=r[2];
+                for(auto& eye:eyes)eye.bounds.uMax=eye.bounds.vMax=1;
+                return true;
+            },fail,[&](Result result){
+                check(index++==0 && result==Result::consumerFailed,"failed consumer releases first");
+            }),"consumer failure admission");
+            for(unsigned n=1;n<3;n++){
+                check(frames->submit(session,frame,cutoff,reject,fail,[&,n](Result result){
+                    check(index++==n && result==Result::rejected,"FIFO rejection");
+                    if(n==2)done.set_value();
+                }),"queue admission");
+            }
+            check(!frames->submit(session,frame,cutoff,reject,fail,unexpected),"queue bounded");
+            check(cancelled.submit(session,frame,cutoff,reject,fail,[&](Result result){
+                check(result==Result::cancelled,"cancel pending");
+                closed.set_value();
+            }),"close admission");
+            cancelled.close();
+            check(!cancelled.submit(session,frame,cutoff,reject,fail,unexpected),"closed dispatch");
+        });
+        await(done);
+        await(closed);
+        std::promise<void> expired;
+        serial([&]{
+            auto deadline=brokerUptimeNs()+10000000ULL;
+            check(frames->submit(session,frame,deadline,[](auto&,const auto&)->bool{std::abort();},fail,[&](Result result){
+                check(result==Result::expired,"queued deadline before slot selection");
+                expired.set_value();
+            }),"queued expiry admission");
+            // Test only. Hold the serial queue until the admitted frame expires.
+            std::this_thread::sleep_for(std::chrono::milliseconds(12));
+        });
+        await(expired);
+        serial([]{});
+    }
     void present(Session session,DirectComposedFrame composed,DirectStereoEncoder::Input input,bool swap,uint64_t cutoff){
-        auto task=[this,session,composed,input,swap,cutoff]{
+        if(probe){probe=false;probeDispatch(composed);}
+        auto prepare=[this,session,cutoff](Dispatch::Eyes& eyes,const DirectComposedFrame& composed){
             vr::IVRDriverDirectModeComponent& api=*component;
-            vr::SharedTextureHandle_t members[2]{l[current],r[current]};
-            uint32_t next[2]{};
-            api.GetNextSwapTextureSetIndex(members,&next);
-            check(next[0]==(current+1)%3 && next[0]==next[1],"live rotation");
-            auto slot=current=next[0];
-            Direct008Host::Eye eyes[2]{};
-            eyes[0].hTexture=l[slot];eyes[1].hTexture=r[slot];
-            for(auto& eye:eyes)eye.bounds.uMax=eye.bounds.vMax=1;
+            auto expected=(current+1)%3;
+            if(!component->nextStereoEyes(sets,current,eyes)) return false;
+            auto slot=current;
+            check(slot==expected && eyes[0].hTexture==l[slot] && eyes[1].hTexture==r[slot],"live rotation");
             if(replaceOnRelease){
                 auto unexpected=[](auto,auto){std::abort();};
                 check(!component->presentCompleted(closedSession,eyes,composed,cutoff,unexpected,unexpected),
@@ -241,28 +301,29 @@ private:
                 api.Present(open+1);
                 check(!component->accepted(),"cancel probe");
             }
-            auto token=component->presentCompleted(session,eyes,composed,cutoff,
-                [this,input,swap](auto,auto outcome){
-                    check(bool(outcome.layer),"publish");
-                    if(replaceOnRelease){
-                        component->DestroySwapTextureSet(l[current]);
-                        check(!createLeft(),"busy set must stay pinned");
-                    }
-                    check(broker->consume(outcome.layer->ticket,[this,input,swap](auto cmd,auto a,auto b){
-                        return converter.stereo(cmd,a,b,[input,swap](auto x,auto y){
-                            if(swap)std::swap(x,y);
-                            input(x,y);
-                        });
-                    }),"consume");
-                },[this](auto,auto reason){
-                    check(reason==ReleaseReason::consumed,"release");
-                    if(replaceOnRelease){
-                        check(createLeft(),"replace retired set");
-                        replaceOnRelease=false;
-                    }
-                    advance();
-                });
-            check(token!=0,"present");
+            return true;
+        };
+        auto encode=[this,input,swap](auto cmd,auto a,auto b){
+            if(replaceOnRelease){
+                component->DestroySwapTextureSet(l[current]);
+                check(!createLeft(),"busy set must stay pinned");
+            }
+            return converter.stereo(cmd,a,b,[input,swap](auto x,auto y){
+                if(swap)std::swap(x,y);
+                input(x,y);
+            });
+        };
+        auto finish=[this](Dispatch::Result result){
+            check(result==Dispatch::Result::consumed,"release");
+            if(replaceOnRelease){
+                check(createLeft(),"replace retired set");
+                replaceOnRelease=false;
+            }
+            dispatch_group_leave(drain);
+        };
+        auto started=[this](auto token,const Dispatch::Eyes& eyes){
+            vr::IVRDriverDirectModeComponent& api=*component;
+            auto slot=current;
             api.SubmitLayer(eyes);
             api.Present(token);
             check(!component->accepted(),"in-flight replay");
@@ -271,11 +332,10 @@ private:
             api.GetNextSwapTextureSetIndex(previous,&indices);
             check(indices[0]==(slot+1)%3 && indices[1]==(slot+1)%3,"in-flight slots protected");
         };
-        auto owner=this;
-        dispatch_async(broker->queue(),^{
-            owner->tasks.emplace_back(task);
-            if(owner->tasks.size()==1)owner->tasks.front()();
-        });
+        if(!frames->submit(session,std::move(composed),cutoff,prepare,encode,finish,started)){
+            input(nullptr,nullptr);
+            dispatch_group_leave(drain);
+        }
     }
 };
 }
