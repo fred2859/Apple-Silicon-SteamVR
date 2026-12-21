@@ -5,6 +5,7 @@
 #ifdef DIRECT_COMPOSE_TEST
 #include "DirectComposedFrame.hpp"
 #include "DirectCompositionPool.hpp"
+#include "DirectCompositionOrder.hpp"
 #include "DirectNV12.hpp"
 #endif
 
@@ -353,6 +354,61 @@ void verifyBroker(id<MTLDevice> device, id<MTLCommandQueue> consumerQueue) {
             width:16 height:4 mipmapped:NO];
     outputDesc.storageMode = MTLStorageModeShared;
     auto destination = [device newTextureWithDescriptor:outputDesc];
+    {
+        DirectCompositionOrder order(broker->queue(), *broker, device, 16, 4);
+        std::array<DirectCompositionOrder::Completion,3> callbacks;
+        int delivered = 0;
+        const auto cutoff = brokerUptimeNs()+5000000000ULL;
+        serial([&]{
+            check(!order.reserve(brokerUptimeNs(), [](auto,auto,auto){}), "reject expired reservation");
+            for (int i=0; i<3; ++i) {
+                callbacks[i] = order.reserve(cutoff+i, [&,i](Session s, uint64_t deadline,
+                                                          std::optional<DirectComposedFrame> frame){
+                    check(s==session && deadline==cutoff+i && delivered==i && bool(frame)==(i!=0),
+                          "ordered completion preserves session, deadline and failure");
+                    ++delivered;
+                });
+                check(bool(callbacks[i]), "reserve ordered composition");
+            }
+            check(!order.reserve(cutoff, [](auto,auto,auto){}), "bound ordered backlog");
+        });
+        callbacks[2](renderer.compose(scene));
+        callbacks[1](renderer.compose(scene));
+        serial([&]{check(delivered==0, "hold until first GPU completion");});
+        callbacks[0](nullptr);
+        callbacks[0](nullptr);
+        serial([&]{
+            check(delivered==3, "failed head drains once");
+        });
+        auto held = renderer.compose(scene);
+        check(held!=nullptr, "valid held surface");
+        const auto shortDeadline = brokerUptimeNs()+100000000ULL;
+        serial([&]{
+            callbacks[0] = order.reserve(cutoff, [](auto,auto,auto){});
+            callbacks[1] = order.reserve(shortDeadline, [&](auto,auto,auto frame){
+                check(!frame, "discard expired held surface");
+                ++delivered;
+            });
+        });
+        callbacks[1](held);
+        serial([&]{check(delivered==3 && brokerUptimeNs()<shortDeadline, "held before expiry");});
+        std::this_thread::sleep_for(110ms);
+        callbacks[0](nullptr);
+        serial([&]{
+            check(delivered==4, "drain expired surface");
+            callbacks[0] = order.reserve(cutoff, [&](auto,auto,auto frame){
+                check(!frame, "discard after close");
+                ++delivered;
+            });
+            order.close();
+            check(!order.reserve(cutoff, [](auto,auto,auto){}), "reject after close");
+            check(delivered==4, "close waits for GPU");
+        });
+        auto late = renderer.compose(scene);
+        check(late!=nullptr, "valid late surface");
+        callbacks[0](late);
+        serial([&]{check(delivered==5, "late completion drained");});
+    }
     {
         DirectCompositionPool unconfigured(device), pool(device);
         check(pool.configure(32,4), "configure composition pool");

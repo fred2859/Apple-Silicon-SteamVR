@@ -1,5 +1,5 @@
 #pragma once
-#include "DirectComposedFrame.hpp"
+#include "DirectCompositionOrder.hpp"
 #include "DirectCompositionPool.hpp"
 #include "DirectNV12.hpp"
 #include <future>
@@ -19,14 +19,6 @@ inline void check(bool ok,const char* name) {
 // The renderer queue owns composition order. The broker receives completed
 // frames in that order and holds its own lease through stereo consumption.
 class DirectCodecFixture {
-    struct Composition {
-        Session session;
-        DirectStereoEncoder::Input input;
-        bool swap;
-        uint64_t cutoff;
-        bool ready = false;
-        std::optional<DirectComposedFrame> frame;
-    };
     id<MTLDevice> device=MTLCreateSystemDefaultDevice();
     DirectCompositionPool renderer{device};
     std::unique_ptr<Direct008Component> component;
@@ -42,7 +34,7 @@ class DirectCodecFixture {
         return f.get();
     }
     std::shared_ptr<DirectStereoEncoder> encoder;
-    std::deque<std::shared_ptr<Composition>> compositions;
+    std::unique_ptr<DirectCompositionOrder> order;
     std::deque<std::function<void()>> tasks;
     unsigned current=2;
     bool replaceOnRelease=true;
@@ -71,6 +63,7 @@ public:
         }
         broker=Direct008Broker::open(leases,[device newCommandQueue],Route::indexViaPico,10,20,w,h,2);
         check(bool(broker),"open");
+        order=std::make_unique<DirectCompositionOrder>(renderQueue,*broker,device,w,h);
         check(broker->session().generation>closedSession.generation,"reopened broker generation");
         serial([&]{
             component=std::make_unique<Direct008Component>(*broker,10,w,h);
@@ -156,6 +149,8 @@ public:
     }
     ~DirectCodecFixture(){
         check(!dispatch_group_wait(drain,dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_SEC)),"producer drain");
+        auto* ordered=order.get();
+        dispatch_sync(renderQueue, ^{ordered->close();});
         std::promise<void> done;
         serial([&]{component->DestroyAllSwapTextureSets(10);component.reset();check(broker->close([&](auto){done.set_value();}),"close");});
         await(done);
@@ -194,33 +189,18 @@ public:
     }
 private:
     void submit(const metalvr::ComposeFrame& scene,DirectStereoEncoder::Input input,bool swap,uint64_t cutoff){
-        auto pending=std::make_shared<Composition>();
-        pending->session=broker->session();
-        pending->input=std::move(input);
-        pending->swap=swap;
-        pending->cutoff=cutoff;
-        compositions.push_back(pending);
-        auto owner=this;
-        if (!renderer.submit(scene,[owner,pending](CVPixelBufferRef buffer){
-            dispatch_group_async(owner->drain,owner->renderQueue,^{
-                @autoreleasepool { owner->completed(pending,buffer); }
-            });
-        })) completed(pending,nullptr);
-    }
-
-    void completed(const std::shared_ptr<Composition>& pending,CVPixelBufferRef buffer){
-        pending->frame=DirectComposedFrame::adopt(buffer,device,w,h);
-        pending->ready=true;
-        while (!compositions.empty() && compositions.front()->ready) {
-            auto next=std::move(compositions.front());
-            compositions.pop_front();
-            if (next->frame) {
-                present(next->session,std::move(*next->frame),std::move(next->input),next->swap,next->cutoff);
-            } else {
-                next->input(nullptr,nullptr);
+        auto done=order->reserve(cutoff,[this,input,swap](Session session,uint64_t deadline,
+                                                     std::optional<DirectComposedFrame> frame){
+            if(frame) present(session,std::move(*frame),input,swap,deadline);
+            else {
+                input(nullptr,nullptr);
                 dispatch_group_leave(drain);
             }
-        }
+        });
+        if(!done){
+            input(nullptr,nullptr);
+            dispatch_group_leave(drain);
+        } else if(!renderer.submit(scene,done)) done(nullptr);
     }
 
     bool createLeft(){
