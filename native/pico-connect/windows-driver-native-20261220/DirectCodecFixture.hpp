@@ -8,7 +8,7 @@
 #include "DirectStereoEncoder.hpp"
 #include <algorithm>
 #include <cmath>
-#include "DirectStereoConnection.hpp"
+#include "DirectStereoVideo.hpp"
 
 namespace fixture {
 using namespace pico::native_bridge;
@@ -28,11 +28,12 @@ class DirectCodecFixture {
     Session closedSession{};
     Direct008Component::StereoSets sets{};
     SwapHandles &l=sets[0], &r=sets[1];
-    int w,h;
+    int w,h,hz;
+    CMVideoCodecType videoCodec;
     template<class F> void serial(F task){dispatch_sync(broker->queue(), ^{task();});}
-    template<class T> static T await(std::promise<T>& signal){
+    template<class T> static T await(std::promise<T>& signal,int line=__builtin_LINE()){
         auto f=signal.get_future();
-        check(f.wait_for(std::chrono::seconds(10))==std::future_status::ready,"callback timeout");
+        if(f.wait_for(std::chrono::seconds(10))!=std::future_status::ready){fprintf(stderr,"Timeout at line %d\n",line);std::abort();}
         return f.get();
     }
     std::shared_ptr<DirectStereoEncoder> encoder;
@@ -46,7 +47,7 @@ class DirectCodecFixture {
     dispatch_group_t drain=dispatch_group_create();
 public:
     DirectCodecFixture(int width,int height,int rate,CMVideoCodecType codec):
-        w(width),h(height),encoder(DirectStereoEncoder::open(w,h,rate,codec)){
+        w(width),h(height),hz(rate),videoCodec(codec),encoder(DirectStereoEncoder::open(w,h,rate,codec)){
         check(bool(encoder),"encoder");
         check(renderer.configure(2*w,h)&&converter.setup(device,w,h),"Metal setup");
         auto leases=std::make_shared<StereoLeases>([device newCommandQueue],1);
@@ -318,16 +319,32 @@ private:
             check(active.generation>previous.generation,"fresh generation");
             check(!connection->submit(previous,frame,cutoff,fail,unexpected),"stale connection");
             std::promise<Session> drained;
-            auto encode=[this](auto cmd,auto left,auto right){
-                return converter.stereo(cmd,left,right,[](auto,auto){});
-            };
-            check(connection->submit(active,frame,cutoff,encode,[&](Result r){
+            auto video=DirectStereoEncoder::open(w,h,hz,videoCodec);
+            auto conversion=std::make_shared<DirectNV12>();
+            check(video && conversion->setup(device,w,h),"connection codec");
+            std::promise<bool> encoded;
+            auto pts=CMTimeMake(1,hz);
+            auto ticket=video->reserve(pts,[&](auto left,auto right){
+                encoded.set_value(left && right && left!=right &&
+                    !CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(left),pts) &&
+                    !CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(right),pts));
+            });
+            check(submitStereoVideo(*connection,active,frame,cutoff,std::move(conversion),std::move(ticket),[&](Result r){
                 check(r==Result::consumed,"connection consumed");
                 check(connection->close([&](Session ended){drained.set_value(ended);}),"close from finish");
             }),"connection admission");
             check(await(drained)==active,"drained generation");
             check(!connection->close([](Session){std::abort();}),"duplicate connection close");
             check(!connection->submit(active,frame,cutoff,fail,unexpected),"closed connection");
+            check(await(encoded),"stereo output through connection drain");
+            std::promise<bool> rejected;
+            auto late=video->reserve(CMTimeMake(2,hz),[&](auto a,auto b){ rejected.set_value(!a && !b); });
+            auto retained=late; // Cancellation must not wait for the last copy.
+            check(bool(retained),"late reservation");
+            check(!submitStereoVideo(*connection,active,frame,cutoff,std::make_shared<DirectNV12>(),
+                                     std::move(late),unexpected),"late ticket rejected");
+            check(await(rejected),"late ticket cancelled");
+            video->close();
             previous=active;
         }
         // Test-only gate holds the encoder while the public owner disappears.
