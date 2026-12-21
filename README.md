@@ -14,14 +14,15 @@ The per-application physics rate is independent of headset presentation. The des
 
 ## Source and development
 
-- [Portable runtime contracts and tests](https://github.com/fred2859/Apple-Silicon-SteamVR/tree/feature/native-steamvr-cloud-contracts/cloud) cover timing, settings, driver state, and the PICO bridge.
-- [Runtime and driver architecture](https://github.com/fred2859/Apple-Silicon-SteamVR/blob/feature/native-steamvr-cloud-contracts/docs/native-steamvr-pico-design.md) describes module boundaries and integration gates.
-- The macOS graphics implementation builds on [MetalVR](https://github.com/metalsharp/MetalVR).
+- [Portable runtime contracts and tests](cloud/) cover timing, settings, driver state, and the PICO bridge.
+- [Runtime and driver architecture](docs/native-steamvr-pico-design.md) describes module boundaries and integration gates.
+- The [macOS runtime and Metal compositor](upstream/MetalVR/) build on [MetalVR](https://github.com/metalsharp/MetalVR).
+- The [native SteamVR source](native/) includes the OpenVR client, SteamVR UI and settings, dashboard, Index Direct Display, and PICO driver bridge.
 
-Start with the portable checks from the source branch. They require GNU Make and a C++20 compiler.
+Start with the portable checks. They require GNU Make and a C++20 compiler.
 
 ```sh
-git clone --branch feature/native-steamvr-cloud-contracts https://github.com/fred2859/Apple-Silicon-SteamVR.git
+git clone https://github.com/fred2859/Apple-Silicon-SteamVR.git
 cd Apple-Silicon-SteamVR
 make -C cloud test
 ```

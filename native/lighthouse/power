@@ -1,0 +1,3 @@
+#!/bin/zsh
+set -eu
+exec "$HOME/Library/Application Support/MacOS27SteamVR/LighthousePower.app/Contents/MacOS/LighthousePower" "$@"

@@ -1,0 +1,12 @@
+#!/bin/zsh
+set -eu
+HERE="${0:A:h}"
+P="${HERE:h:h}"
+SERVER="$P/upstream/MetalVR/build/native-patched/daemon/metalvrd"
+[[ -x "$SERVER" ]] || { print -u2 "Patched native MetalVR runtime missing"; exit 1; }
+export MVR_LIGHTHOUSE_GEN=2
+if [[ ${1:-} == --dry-run ]]; then
+  shift
+  exec python3 "$HERE/with-power.py" --dry-run -- "$SERVER" --driver lighthouse --refresh 80 "$@"
+fi
+exec python3 "$HERE/with-power.py" -- "$SERVER" --driver lighthouse --refresh 80 "$@"
