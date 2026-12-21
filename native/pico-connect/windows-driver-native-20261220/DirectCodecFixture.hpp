@@ -1,5 +1,6 @@
 #pragma once
 #include "DirectComposedFrame.hpp"
+#include "DirectCompositionPool.hpp"
 #include "DirectNV12.hpp"
 #include <future>
 #include "Direct008Component.hpp"
@@ -27,7 +28,7 @@ class DirectCodecFixture {
         std::optional<DirectComposedFrame> frame;
     };
     id<MTLDevice> device=MTLCreateSystemDefaultDevice();
-    metalvr::Compositor renderer{device};
+    DirectCompositionPool renderer{device};
     std::unique_ptr<Direct008Component> component;
     DirectNV12 converter;
     std::unique_ptr<Direct008Broker> broker;
@@ -200,7 +201,7 @@ private:
         pending->cutoff=cutoff;
         compositions.push_back(pending);
         auto owner=this;
-        if (!renderer.composeAsync(scene,^(CVPixelBufferRef buffer){
+        if (!renderer.submit(scene,[owner,pending](CVPixelBufferRef buffer){
             dispatch_group_async(owner->drain,owner->renderQueue,^{
                 @autoreleasepool { owner->completed(pending,buffer); }
             });

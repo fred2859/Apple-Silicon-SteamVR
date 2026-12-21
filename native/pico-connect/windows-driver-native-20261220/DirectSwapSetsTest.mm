@@ -4,6 +4,7 @@
 #include "Direct008Broker.hpp"
 #ifdef DIRECT_COMPOSE_TEST
 #include "DirectComposedFrame.hpp"
+#include "DirectCompositionPool.hpp"
 #include "DirectNV12.hpp"
 #endif
 
@@ -353,10 +354,11 @@ void verifyBroker(id<MTLDevice> device, id<MTLCommandQueue> consumerQueue) {
     outputDesc.storageMode = MTLStorageModeShared;
     auto destination = [device newTextureWithDescriptor:outputDesc];
     {
-        metalvr::Compositor unconfigured(device);
-        check(!unconfigured.composeAsync(scene, ^(CVPixelBufferRef) { std::abort(); }),
+        DirectCompositionPool unconfigured(device), pool(device);
+        check(pool.configure(32,4), "configure composition pool");
+        check(!unconfigured.submit(scene, [](CVPixelBufferRef) { std::abort(); }),
               "unconfigured async submission rejects without a callback");
-        check(!renderer.composeAsync(scene, nil), "async submission requires a callback");
+        check(!pool.submit(scene, {}), "async submission requires a callback");
 
         std::array<std::promise<CVPixelBufferRef>, 3> completions;
         std::array<std::future<CVPixelBufferRef>, 3> results;
@@ -364,7 +366,7 @@ void verifyBroker(id<MTLDevice> device, id<MTLCommandQueue> consumerQueue) {
         for (unsigned i = 0; i < completions.size(); ++i) {
             auto* completion = &completions[i];
             results[i] = completion->get_future();
-            check(renderer.composeAsync(scene, ^(CVPixelBufferRef buffer) {
+            check(pool.submit(scene, [completion](CVPixelBufferRef buffer) {
                 completion->set_value(buffer);
             }), "accept consecutive async submissions without waiting for any GPU completion");
             std::swap(scene.layers.front().views[0], scene.layers.front().views[1]);

@@ -39,7 +39,8 @@ public:
   bool supportsDirectProjection() const override { return direct_projection_&&presenter_!=nullptr; }
   bool displayProjection(const FrameInfo& frame,void* left,void* right) override {
     if(!supportsDirectProjection()||!presenter_->publishProjection(frame,left,right))return false;
-    ++composed_frames_;return true;
+    direct_frames_.fetch_add(1, std::memory_order_relaxed);
+    return true;
   }
   void clearProjection() override {if(presenter_)presenter_->clearProjection();}
   bool detachProjection() override {
@@ -80,7 +81,9 @@ public:
     }
     if (compositor_only_ && !reported_) {
       reported_ = true;
-      logInfo("sim: %llu composed frames (no video encoding or scanout)", static_cast<unsigned long long>(composed_frames_.load()));
+      logInfo("sim: %llu composed frames, %llu direct projections (no video encoding or scanout)",
+              static_cast<unsigned long long>(composed_frames_.load()),
+              static_cast<unsigned long long>(direct_frames_.load()));
     }
     if (frames_ && !reported_) {
       reported_ = true;
@@ -266,6 +269,7 @@ private:
   bool shared_clock_ = false;
   bool async_layer_ = false;
   bool direct_projection_ = false;
+  std::atomic<uint64_t> direct_frames_{0};
   std::atomic<uint64_t> composed_frames_{0};
   int64_t start_ns_ = 0;
   std::atomic<uint64_t> sample_{0};
