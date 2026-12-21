@@ -8,7 +8,7 @@
 #include "DirectStereoEncoder.hpp"
 #include <algorithm>
 #include <cmath>
-#include "DirectFrameDispatch.hpp"
+#include "DirectStereoConnection.hpp"
 
 namespace fixture {
 using namespace pico::native_bridge;
@@ -309,6 +309,50 @@ private:
         });
         await(expired);
         serial([]{});
+        auto leases=std::make_shared<StereoLeases>([device newCommandQueue],1);
+        Session previous{};
+        for(auto route:{Route::physicalPico,Route::indexViaPico}){
+            auto connection=DirectStereoConnection::open(leases,[device newCommandQueue],route,10,20,10,w,h);
+            check(bool(connection),"open stereo connection");
+            auto active=connection->session();
+            check(active.generation>previous.generation,"fresh generation");
+            check(!connection->submit(previous,frame,cutoff,fail,unexpected),"stale connection");
+            std::promise<Session> drained;
+            auto encode=[this](auto cmd,auto left,auto right){
+                return converter.stereo(cmd,left,right,[](auto,auto){});
+            };
+            check(connection->submit(active,frame,cutoff,encode,[&](Result r){
+                check(r==Result::consumed,"connection consumed");
+                check(connection->close([&](Session ended){drained.set_value(ended);}),"close from finish");
+            }),"connection admission");
+            check(await(drained)==active,"drained generation");
+            check(!connection->close([](Session){std::abort();}),"duplicate connection close");
+            check(!connection->submit(active,frame,cutoff,fail,unexpected),"closed connection");
+            previous=active;
+        }
+        // Test-only gate holds the encoder while the public owner disappears.
+        auto dropping=DirectStereoConnection::open(leases,[device newCommandQueue],Route::indexViaPico,10,20,10,w,h);
+        check(bool(dropping),"reopen");
+        auto live=dropping->session();
+        auto entered=std::make_shared<std::promise<void>>();
+        std::promise<void> resume;
+        auto gate=resume.get_future().share();
+        auto released=std::make_shared<std::promise<Result>>();
+        auto cancelledFrame=std::make_shared<std::promise<Result>>();
+        auto stall=[entered,gate](auto,auto,auto){
+            entered->set_value();
+            check(gate.wait_for(std::chrono::seconds(5))==std::future_status::ready,"encoder gate");
+            return false;
+        };
+        check(dropping->submit(live,frame,cutoff,stall,[released](Result r){released->set_value(r);}),
+              "active admission");
+        await(*entered);
+        check(dropping->submit(live,frame,cutoff,fail,[cancelledFrame](Result r){cancelledFrame->set_value(r);}),
+              "queued admission");
+        dropping.reset();
+        resume.set_value();
+        check(await(*released)==Result::consumerFailed,"owner dropped in flight");
+        check(await(*cancelledFrame)==Result::cancelled,"queued after owner dropped");
     }
     void present(Session session,DirectComposedFrame composed,DirectStereoEncoder::Input input,bool swap,uint64_t cutoff){
         if(probe){probe=false;probeDispatch(composed);}
