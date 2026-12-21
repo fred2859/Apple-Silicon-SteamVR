@@ -165,7 +165,14 @@ public:
         auto* ordered=order.get();
         dispatch_sync(renderQueue, ^{ordered->close();});
         std::promise<void> done;
-        serial([&]{frames->close();frames.reset();component->DestroyAllSwapTextureSets(10);component.reset();check(broker->close([&](auto){done.set_value();}),"close");});
+        serial([&]{
+            check(frames->closeAndDrain([this,&done]{
+                frames.reset();
+                component->DestroyAllSwapTextureSets(10);
+                component.reset();
+                check(broker->close([&done](auto){done.set_value();}),"close");
+            }),"close dispatcher");
+        });
         await(done);
         encoder->close();
     }
@@ -231,6 +238,7 @@ private:
         Dispatch cancelled(*broker,*component);
         std::promise<void> done,closed;
         unsigned index=0;
+        bool cancelledFinished=false;
         auto session=broker->session();
         auto cutoff=brokerUptimeNs()+5000000000ULL;
         auto fail=[](auto,auto,auto){return false;};
@@ -256,13 +264,39 @@ private:
             check(!frames->submit(session,frame,cutoff,reject,fail,unexpected),"queue bounded");
             check(cancelled.submit(session,frame,cutoff,reject,fail,[&](Result result){
                 check(result==Result::cancelled,"cancel pending");
-                closed.set_value();
+                cancelledFinished=true;
             }),"close admission");
-            cancelled.close();
+            check(!cancelled.closeAndDrain({}),"empty drain");
+            check(cancelled.closeAndDrain([&]{
+                check(cancelledFinished,"drain after queued cancellation");
+                closed.set_value();
+            }),"register drain");
+            check(!cancelled.closeAndDrain([]{std::abort();}),"duplicate drain");
             check(!cancelled.submit(session,frame,cutoff,reject,fail,unexpected),"closed dispatch");
         });
         await(done);
         await(closed);
+        Dispatch retiring(*broker,*component);
+        std::promise<void> retired;
+        unsigned completions=0;
+        serial([&]{
+            check(retiring.submit(session,frame,cutoff,[this](auto& eyes,const auto&){
+                eyes[0].hTexture=l[2];eyes[1].hTexture=r[2];
+                for(auto& eye:eyes)eye.bounds.uMax=eye.bounds.vMax=1;
+                return true;
+            },fail,[&](Result result){
+                check(completions++==0 && result==Result::consumerFailed,"release active on close");
+            },[&](auto,const auto&){
+                check(retiring.closeAndDrain([&]{
+                    check(completions==2,"drain after both callbacks");
+                    retired.set_value();
+                }),"active close");
+            }),"retire admission");
+            check(retiring.submit(session,frame,cutoff,reject,fail,[&](Result result){
+                check(completions++==1 && result==Result::cancelled,"cancel behind active");
+            }),"retire queued");
+        });
+        await(retired);
         std::promise<void> expired;
         serial([&]{
             auto deadline=brokerUptimeNs()+10000000ULL;
