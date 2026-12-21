@@ -1,5 +1,6 @@
 #pragma once
 #include "DirectFrameDispatch.hpp"
+#include "DirectCompositionOrder.hpp"
 
 namespace pico::native_bridge {
 // Owns the Direct008 resources for one established external route. The caller
@@ -11,7 +12,8 @@ class DirectStereoConnection {
         std::unique_ptr<Direct008Component> component;
         Direct008Component::StereoSets sets{};
         unsigned current=2;
-        uint32_t pid;
+        uint32_t pid,width,height;
+        id<MTLDevice> device;
         std::unique_ptr<DirectFrameDispatch> frames;
         std::atomic<bool> closing{false};
     };
@@ -25,7 +27,7 @@ public:
         uint32_t width,uint32_t height){
         if(!pid) return {};
         auto s=std::make_shared<State>();
-        s->pid=pid;
+        s->pid=pid; s->width=width; s->height=height; s->device=queue.device;
         s->broker=Direct008Broker::open(std::move(leases),queue,route,producer,consumer,width,height,2);
         if(!s->broker) return {};
         dispatch_sync(s->broker->queue(),^{
@@ -41,6 +43,10 @@ public:
         if(!s->frames) return {};
         return std::unique_ptr<DirectStereoConnection>(new DirectStereoConnection(std::move(s)));
     }
+    DirectCompositionOrder compositionOrder(dispatch_queue_t queue) const {
+        return {queue,*state->broker,state->device,state->width,state->height};
+    }
+    bool closing() const {return state->closing.load();}
     Session session() const {return state->broker->session();}
     bool submit(Session origin,DirectComposedFrame frame,uint64_t cutoff,Encode encode,
                 DirectFrameDispatch::Finish finish){

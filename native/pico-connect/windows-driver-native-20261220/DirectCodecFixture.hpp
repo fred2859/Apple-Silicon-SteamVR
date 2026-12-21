@@ -313,7 +313,7 @@ private:
         auto leases=std::make_shared<StereoLeases>([device newCommandQueue],1);
         Session previous{};
         for(auto route:{Route::physicalPico,Route::indexViaPico}){
-            auto connection=DirectStereoConnection::open(leases,[device newCommandQueue],route,10,20,10,w,h);
+            std::shared_ptr<DirectStereoConnection> connection=DirectStereoConnection::open(leases,[device newCommandQueue],route,10,20,10,w,h);
             check(bool(connection),"open stereo connection");
             auto active=connection->session();
             check(active.generation>previous.generation,"fresh generation");
@@ -322,23 +322,54 @@ private:
             auto video=DirectStereoEncoder::open(w,h,hz,videoCodec);
             auto conversion=std::make_shared<DirectNV12>();
             check(video && conversion->setup(device,w,h),"connection codec");
-            std::promise<bool> encoded;
-            auto pts=CMTimeMake(1,hz);
-            auto ticket=video->reserve(pts,[&](auto left,auto right){
-                encoded.set_value(left && right && left!=right &&
-                    !CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(left),pts) &&
-                    !CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(right),pts));
-            });
-            check(submitStereoVideo(*connection,active,frame,cutoff,std::move(conversion),std::move(ticket),[&](Result r){
+            auto q=dispatch_queue_create("direct.fixture.order",DISPATCH_QUEUE_SERIAL);
+            DirectStereoVideo stream(q,connection,conversion,video);
+            std::promise<bool> encoded,consumed;
+            unsigned samples=0,finishes=0;
+            auto output=[&](auto left,auto right){
+                auto pts=CMTimeMake(++samples,hz);
+                check(left && right && left!=right &&
+                      !CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(left),pts) &&
+                      !CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(right),pts),"ordered timestamps");
+                if(samples==2)encoded.set_value(true);
+            };
+            auto finish=[&](Result r){
+                dispatch_assert_queue(q);
+                check(r==Result::consumed,"ordered consumption");
+                if(++finishes==2)consumed.set_value(true);
+            };
+            DirectCompositionOrder::Completion first;
+            auto run=[&]{
+                check(!stream.reserve(CMTimeMake(1,hz),0,output,finish),"expired admission");
+                first=stream.reserve(CMTimeMake(1,hz),cutoff,output,finish);
+                auto second=stream.reserve(CMTimeMake(2,hz),cutoff,output,finish);
+                check(first && second,"reserve ordered pair");
+                second(frame.retainForTest());
+            };
+            dispatch_sync(q,^{run();});
+            auto resumeFirst=[&]{
+                check(stream.waitingForFirst(),"completed second held until first");
+                first(frame.retainForTest());
+            };
+            dispatch_sync(q,^{resumeFirst();});
+            check(await(consumed) && await(encoded),"reverse callbacks");
+            auto stop=[&]{
+                stream.close();
+                check(!stream.reserve(CMTimeMake(3,hz),cutoff,output,finish),"closed reservation");
+            };
+            dispatch_sync(q,^{stop();});
+            std::promise<bool> lastEncoded;
+            auto ticket=video->reserve(CMTimeMake(3,hz),[&](auto a,auto b){lastEncoded.set_value(a && b);});
+            check(submitStereoVideo(*connection,active,frame,cutoff,conversion,std::move(ticket),[&](Result r){
                 check(r==Result::consumed,"connection consumed");
                 check(connection->close([&](Session ended){drained.set_value(ended);}),"close from finish");
             }),"connection admission");
             check(await(drained)==active,"drained generation");
             check(!connection->close([](Session){std::abort();}),"duplicate connection close");
             check(!connection->submit(active,frame,cutoff,fail,unexpected),"closed connection");
-            check(await(encoded),"stereo output through connection drain");
+            check(await(lastEncoded),"stereo output through connection drain");
             std::promise<bool> rejected;
-            auto late=video->reserve(CMTimeMake(2,hz),[&](auto a,auto b){ rejected.set_value(!a && !b); });
+            auto late=video->reserve(CMTimeMake(4,hz),[&](auto a,auto b){ rejected.set_value(!a && !b); });
             auto retained=late; // Cancellation must not wait for the last copy.
             check(bool(retained),"late reservation");
             check(!submitStereoVideo(*connection,active,frame,cutoff,std::make_shared<DirectNV12>(),

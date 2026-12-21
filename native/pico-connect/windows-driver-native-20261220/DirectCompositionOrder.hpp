@@ -51,11 +51,23 @@ public:
     DirectCompositionOrder(dispatch_queue_t serialQueue, const Direct008Broker& broker,
                            id<MTLDevice> device, size_t w, size_t h)
         : state_(std::make_shared<State>(State{serialQueue, broker.session(), device, w, h, false, {}})) {}
-    Completion reserve(uint64_t cutoff, Deliver deliver) {
+#ifdef DIRECT_CODEC_TEST
+    bool waitingForFirst() const {
+        dispatch_assert_queue(state_->queue);
+        auto& pending=state_->pending;
+        return pending.size()==2 && !pending.front()->ready && pending.back()->ready &&
+               pending.back()->frame.has_value();
+    }
+#endif
+    bool available(uint64_t cutoff) const {
         auto state = state_;
         dispatch_assert_queue(state->queue);
-        if (state->closed || !deliver || !state->device || !state->width || !state->height ||
-            state->pending.size() >= 3 || brokerUptimeNs() >= cutoff) return {};
+        return !state->closed && state->device && state->width && state->height &&
+               state->pending.size()<3 && brokerUptimeNs()<cutoff;
+    }
+    Completion reserve(uint64_t cutoff, Deliver deliver) {
+        if (!deliver || !available(cutoff)) return {};
+        auto state = state_;
         auto entry = std::make_shared<Entry>(Entry{cutoff, std::move(deliver), false, {}});
         state->pending.push_back(entry);
         return [state, entry](CVPixelBufferRef buffer) {

@@ -35,6 +35,11 @@ public:
         return DirectComposedFrame(texture, std::move(pin));
     }
 
+#ifdef DIRECT_CODEC_TEST
+    CVPixelBufferRef retainForTest() const {
+        return CVPixelBufferRetain(static_cast<CVPixelBufferRef>(pin_.get()));
+    }
+#endif
     Direct008Host::EncodeEye eye(unsigned index) const {
         if (index > 1) return {};
         return [source=source_, pin=pin_, index](id<MTLCommandBuffer> cmd, id<MTLTexture> dst) {
